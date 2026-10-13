@@ -2649,7 +2649,11 @@ function loadPendingOrders(){
   fetch(DEPLOY_URL+'?action=pendingOrders&store='+encodeURIComponent(store))
     .then(function(r){return r.json();})
     .then(function(data){
-      if(!data.ok||!data.orders||data.orders.length===0){pendingOrders=[];renderOrders();return;}
+      // A szerverhiba NEM ugyanaz, mint a "nincs fuggo rendeles".
+      // Eddig mindketto ures listat adott, ezert egy hibas valasz ugy
+      // latszott, mintha nem lenne mit szallitani.
+      if(!data||data.ok===false){ orderBetoltesHiba('A szerver nem adta vissza a rendeleseket.'); return; }
+      if(!data.orders||data.orders.length===0){ pendingOrders=[]; renderOrders(); return; }
       // Azonos izeket osszevonunk, es nyilvantartjuk mennyi van meg hatra
       var byFlavor={};
       data.orders.forEach(function(o){
@@ -2660,11 +2664,27 @@ function loadPendingOrders(){
       pendingOrders=Object.keys(byFlavor).map(function(k){
         return {flavor:byFlavor[k].flavor,qty:byFlavor[k].qty,left:byFlavor[k].qty};
       });
+      orderSzinkron();   // <-- a mar listan levo tetelek levonasa
       renderOrders();
     })
-    .catch(function(){
-      document.getElementById('orderList').innerHTML='<div style="color:#555;text-align:center;padding:10px;font-size:11px;">Nem sikerült betölteni.</div>';
-    });
+    .catch(function(){ orderBetoltesHiba('Nem sikerult betolteni a rendeleseket.'); });
+}
+
+// Betoltesi hiba — nem csendes ures lista. A szallito lassa, hogy a
+// rendelesek nem ismertek, de a mar beszkennelt tetelei megvannak.
+function orderBetoltesHiba(msg){
+  pendingOrders=[];
+  var el=document.getElementById('orderList');
+  if(!el)return;
+  el.innerHTML='<div style="text-align:center;padding:12px;font-size:12px;color:#FAC775;'
+    +'background:#2a1a0a;border:1px solid #5a3a1a;border-radius:8px;">'
+    +msg
+    +(items.length?'<div style="color:#5DCAA5;margin-top:6px;font-weight:700;">A beszkennelt '
+       +items.length+' tetel megvan, nem veszett el.</div>':'')
+    +'<button onclick="loadPendingOrders()" style="margin-top:9px;padding:9px 18px;'
+    +'border:1px solid #5a3a1a;border-radius:7px;background:#1a1a1a;color:#FAC775;'
+    +'font-size:12px;font-weight:700;cursor:pointer;font-family:inherit;">Ujra</button>'
+    +'</div>';
 }
 
 
@@ -2746,14 +2766,31 @@ function renderOrders(){
 }
 
 // Egy tub hozzaadasa/torlese eseten frissitjuk a hatralevo darabszamot
-function bumpOrder(flavor,delta){
+function bumpOrderMag(flavor,delta){
   var k=normFlavor(flavor);
   for(var i=0;i<pendingOrders.length;i++){
     if(normFlavor(pendingOrders[i].flavor)===k){
       pendingOrders[i].left=Math.max(0,Math.min(pendingOrders[i].qty,pendingOrders[i].left+delta));
-      renderOrders();return;
+      return true;
     }
   }
+  return false;
+}
+function bumpOrder(flavor,delta){ if(bumpOrderMag(flavor,delta)) renderOrders(); }
+
+// ── A FELSO LISTA HALADASA UJRATOLTES UTAN ────────────────────
+//  A felso lista a SZERVERROL jon, ahol minden sor left=qty: a szerver
+//  nem tud a telefonon mar beszkennelt tetelekrol. Az also lista viszont
+//  a localStorage-bol all vissza. A ket lista eddig nem beszelt egymassal,
+//  mert a levonast CSAK a bumpOrder vegezte, tetel hozzaadasakor — es azt
+//  a "Folytatom" ag nem futtatta le ujra.
+//  Eredmeny: ujratoltes + "Folytatom" utan mind a 7 sor ugy jelent meg,
+//  mintha semmit nem szkenneltunk volna, es mindegyik megkapta a
+//  "Nem szallithato" gombot. Az a gomb NEM allapot, hanem lemondas —
+//  tehat a rendszer lemondast kinalt olyan tetelekre, amik ott voltak
+//  a kocsiban.
+function orderSzinkron(){
+  for(var i=0;i<items.length;i++) bumpOrderMag(items[i].f,-1);
 }
 
 function addItem(){
