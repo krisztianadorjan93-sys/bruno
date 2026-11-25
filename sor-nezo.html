@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="hu">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>Küldési sor — megtekintés</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;
+     background:#0a0a0a;color:#ddd;padding:14px 12px 60px;font-size:14px;line-height:1.5}
+h1{font-size:19px;color:#fff;font-weight:800;margin-bottom:4px}
+h1 span{color:#D0783A}
+.ro{background:#10240f;border:1px solid #1f4a1c;color:#9ad88f;border-radius:9px;
+    padding:10px 12px;font-size:12.5px;font-weight:700;margin:10px 0 16px;line-height:1.55}
+h2{font-size:14px;color:#D0783A;font-weight:800;margin:22px 0 8px;
+   text-transform:uppercase;letter-spacing:.04em}
+.card{background:#141414;border:1px solid #242424;border-radius:10px;padding:12px;margin-bottom:9px}
+.kv{display:flex;justify-content:space-between;gap:10px;padding:5px 0;border-bottom:1px solid #1e1e1e}
+.kv:last-child{border-bottom:none}
+.kv b{color:#fff;font-weight:700;white-space:nowrap}
+.mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px}
+.st{display:inline-block;padding:2px 8px;border-radius:20px;font-size:11px;font-weight:800}
+.s-done{background:#133024;color:#5DCAA5}
+.s-wait{background:#332710;color:#FAC775}
+.s-failed{background:#331212;color:#ff7b7b}
+.s-rejected{background:#2b1030;color:#d99aff}
+.item{background:#141414;border:1px solid #242424;border-radius:9px;padding:10px 11px;margin-bottom:7px}
+.item .t{font-size:11.5px;color:#777;margin-bottom:3px}
+.item .o{font-size:14px;color:#fff;font-weight:700}
+.item .d{font-size:12.5px;color:#999;margin-top:2px}
+.item .e{font-size:12px;color:#ff9b9b;margin-top:5px;line-height:1.45}
+.warn{background:#2a1a05;border:1px solid #543405;color:#ffcc80;border-radius:9px;
+      padding:10px 12px;font-size:12.5px;margin-bottom:12px;line-height:1.55}
+button{width:100%;padding:15px;border:none;border-radius:10px;background:#D0783A;color:#fff;
+       font-size:15px;font-weight:800;font-family:inherit;cursor:pointer;margin-top:4px}
+button.sec{background:#1d1d1d;color:#bbb;border:1px solid #2e2e2e;font-size:13px;padding:12px}
+.bar{position:fixed;left:0;right:0;bottom:0;background:#0a0a0a;border-top:1px solid #222;padding:10px 12px}
+.foot{font-size:11px;color:#555;margin-top:14px;line-height:1.6}
+#ta{position:absolute;left:-9999px;top:0}
+#ta.be{position:static;left:0;width:100%;height:46vh;background:#0f0f0f;color:#ccc;
+       border:1px solid #333;border-radius:9px;padding:10px;font-size:12px;
+       font-family:ui-monospace,Menlo,Consolas,monospace;margin:10px 0}
+.n{color:#666;font-size:12.5px}
+</style>
+</head>
+<body>
+
+<h1>Küldési sor — <span>megtekintés</span></h1>
+<div class="ro">🔒 Ez az oldal CSAK MEGMUTATJA, mi van a telefon küldési sorában.<br>
+Semmit nem küld el, semmit nem töröl, semmit nem módosít. Bezárhatod bármikor.</div>
+
+<div id="out"></div>
+
+<textarea id="ta" readonly></textarea>
+<div class="bar">
+  <button id="cp">📋 Másolás (az egészet)</button>
+  <button class="sec" id="mut">📄 Inkább mutasd a szöveget, kijelölöm magam</button>
+</div>
+
+<script>
+// ── CSAK OLVASÁS ───────────────────────────────────────────────
+// Ez a fájl SZÁNDÉKOSAN nem hív szervert és nem ír a telefon
+// tárolójába: egyetlen kimenő kérés és egyetlen írás sincs benne.
+// Aki ide ilyet tesz, megszegi az oldal egyetlen szabályát.
+
+var MUV = {
+  'Szallitas atvetel':'Szállítás átvétel',
+  'Kibontas':'Kibontás',
+  'Elfogyott':'Elfogyott',
+  'Megsemmisitesre var':'Megsemmisítésre vár (töltős)',
+  'Mennyiseg modositas':'Mennyiség módosítás',
+  'Megsemmisitve':'Megsemmisítve',
+  'Athelyezes uzletek kozott':'Áthelyezés üzletek között'
+};
+var ALLAPOT = {
+  pending:['vár küldésre','s-wait'], retry:['újrapróbálás','s-wait'],
+  sending:['küldés alatt','s-wait'], done:['megerősítve','s-done'],
+  failed:['nem ment át (hálózat)','s-failed'],
+  rejected:['a szerver elutasította','s-rejected']
+};
+
+function ker(n){ return n<10?'0'+n:''+n; }
+function ido(ms){
+  if(!ms) return '(ismeretlen idő)';
+  var d=new Date(ms);
+  if(isNaN(d.getTime())) return '(ismeretlen idő)';
+  return d.getFullYear()+'.'+ker(d.getMonth()+1)+'.'+ker(d.getDate())+'. '
+       + ker(d.getHours())+':'+ker(d.getMinutes())+':'+ker(d.getSeconds());
+}
+function idIdo(id){
+  var m=/^q(\d{10,16})_/.exec(id||'');
+  return m?parseInt(m[1],10):0;
+}
+function esc(s){
+  return (s===null||s===undefined?'':String(s))
+    .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+}
+
+var Q=[], hiba='';
+try{
+  var raw=localStorage.getItem('bruno_queue');
+  if(raw){ Q=JSON.parse(raw)||[]; }
+  if(!(Q instanceof Array)) Q=[];
+}catch(e){ hiba='A sor tartalmát nem sikerült beolvasni: '+e; Q=[]; }
+
+var naplo=[];
+try{ naplo=JSON.parse(localStorage.getItem('bruno_dup_naplo')||'[]')||[]; }catch(e){ naplo=[]; }
+
+// ── Összesítés ─────────────────────────────────────────────────
+var szam={pending:0,retry:0,sending:0,done:0,failed:0,rejected:0,egyeb:0};
+Q.forEach(function(x){
+  if(szam[x&&x.state]!==undefined) szam[x.state]++; else szam.egyeb++;
+});
+
+// ── Egyedi műveletek (ugyanaz a tégely + művelet + üzlet) ──────
+var csop={}, sorrend=[];
+Q.forEach(function(x,i){
+  var p=(x&&x.payload)||{};
+  var k=[p.store,p.muvelet,p.batch,p.flavor,p.maradek||'',p.hova||p.honnan||''].join('|');
+  if(!csop[k]){ csop[k]={p:p,db:0,elso:0,utolso:0,all:{},idx:i}; sorrend.push(k); }
+  var c=csop[k]; c.db++;
+  var t=idIdo(x.id);
+  if(t){ if(!c.elso||t<c.elso)c.elso=t; if(t>c.utolso)c.utolso=t; }
+  c.all[x.state]=(c.all[x.state]||0)+1;
+});
+var egyediDb=sorrend.length;
+
+// ── Kirajzolás ─────────────────────────────────────────────────
+var H=[], T=[];
+T.push('BRUNO — KÜLDÉSI SOR, '+ido(Date.now()));
+T.push('');
+
+if(hiba){ H.push('<div class="warn">⚠️ '+esc(hiba)+'</div>'); T.push('HIBA: '+hiba); }
+
+H.push('<h2>Összesítés</h2><div class="card">');
+function sor(c,e,v){ H.push('<div class="kv"><b>'+c+'</b><span>'+e+'</span></div>'); T.push(c+': '+v); }
+sor('Tételek a sorban', Q.length+' db', Q.length);
+sor('Ebből EGYEDI művelet', '<b style="color:#D0783A">'+egyediDb+' db</b>', egyediDb);
+if(Q.length>egyediDb){
+  var tobb=Q.length-egyediDb;
+  sor('Ismétlődő (ugyanaz újra)', tobb+' db', tobb);
+}
+sor('Vár küldésre', (szam.pending+szam.retry+szam.sending)+' db', szam.pending+szam.retry+szam.sending);
+sor('Nem ment át (hálózat)', szam.failed+' db', szam.failed);
+sor('A szerver elutasította', szam.rejected+' db', szam.rejected);
+sor('Megerősítve (átment)', szam.done+' db', szam.done);
+H.push('</div>');
+T.push('');
+
+if(Q.length>egyediDb){
+  H.push('<div class="warn">A sorban '+(Q.length-egyediDb)+' tétel UGYANAZT a műveletet '
+    +'ismétli, mint egy másik tétel. A tényleges, különböző műveletek száma: <b>'+egyediDb+'</b>.</div>');
+}
+
+H.push('<h2>Egyedi műveletek ('+egyediDb+')</h2>');
+if(!egyediDb) H.push('<div class="card n">A sor üres.</div>');
+sorrend.forEach(function(k){
+  var c=csop[k], p=c.p;
+  var all=Object.keys(c.all).map(function(s){
+    var a=ALLAPOT[s]||[s,'s-wait'];
+    return '<span class="st '+a[1]+'">'+a[0]+(c.all[s]>1?' ×'+c.all[s]:'')+'</span>';
+  }).join(' ');
+  var allT=Object.keys(c.all).map(function(s){
+    return (ALLAPOT[s]?ALLAPOT[s][0]:s)+(c.all[s]>1?' x'+c.all[s]:'');
+  }).join(', ');
+  var mikor=ido(c.elso)+(c.utolso&&c.utolso!==c.elso?'  →  '+ido(c.utolso):'');
+  H.push('<div class="item">'
+    +'<div class="t">'+esc(mikor)+(c.db>1?'  ·  '+c.db+' példányban':'')+'</div>'
+    +'<div class="o">'+esc(MUV[p.muvelet]||p.muvelet||'(nincs művelet)')+'</div>'
+    +'<div class="d">'+esc(p.flavor||'(nincs íz)')+'  ·  <span class="mono">'
+      +esc(p.batch||'(nincs gyártási szám)')+'</span></div>'
+    +'<div class="d">'+esc(p.store||'(nincs üzlet)')
+      +(p.weight?'  ·  '+esc(p.weight)+' g':'')
+      +(p.maradek?'  ·  maradék: '+esc(p.maradek):'')
+      +(p.hova?'  ·  ide: '+esc(p.hova):'')+'</div>'
+    +'<div style="margin-top:6px">'+all+'</div>'
+    +'</div>');
+  T.push('- '+mikor+(c.db>1?' ('+c.db+' peldanyban)':''));
+  T.push('  '+(MUV[p.muvelet]||p.muvelet||'?')+' | '+(p.flavor||'?')+' | '+(p.batch||'?')
+       +' | '+(p.store||'?')+(p.maradek?' | maradek: '+p.maradek:'')
+       +(p.hova?' | ide: '+p.hova:''));
+  T.push('  allapot: '+allT);
+});
+T.push('');
+
+var hibasak=Q.filter(function(x){return x&&(x.state==='failed'||x.state==='rejected');});
+if(hibasak.length){
+  var uz={}, uzSor=[];
+  hibasak.forEach(function(x){
+    var e=x.error||'(nincs üzenet — a telefon nem érte el a szervert)';
+    if(!uz[e]){ uz[e]={db:0,elso:idIdo(x.id),p:x.payload||{}}; uzSor.push(e); }
+    uz[e].db++;
+  });
+  H.push('<h2>Hibaüzenetek ('+uzSor.length+' különböző, '+hibasak.length+' tételen)</h2>');
+  T.push('HIBAUZENETEK ('+uzSor.length+' kulonbozo, '+hibasak.length+' tetelen):');
+  uzSor.forEach(function(e){
+    var c=uz[e];
+    H.push('<div class="item"><div class="t">'+esc(ido(c.elso))
+      +'  ·  '+c.db+' tételnél</div>'
+      +'<div class="d">pl. '+esc(MUV[c.p.muvelet]||c.p.muvelet||'?')+' · '+esc(c.p.batch||'?')+'</div>'
+      +'<div class="e">'+esc(e)+'</div></div>');
+    T.push('- '+c.db+' tetelnel: '+e);
+  });
+}
+T.push('');
+
+H.push('<h2>Teljes lista, sorrendben ('+Q.length+')</h2>');
+if(!Q.length) H.push('<div class="card n">A sor üres.</div>');
+T.push('TELJES LISTA ('+Q.length+'):');
+Q.forEach(function(x,i){
+  var p=(x&&x.payload)||{};
+  var a=ALLAPOT[x&&x.state]||[(x&&x.state)||'?','s-wait'];
+  H.push('<div class="item"><div class="t">#'+(i+1)+'  ·  '+esc(ido(idIdo(x&&x.id)))
+    +(x&&x.tries?'  ·  '+x.tries+' próbálkozás':'')+'</div>'
+    +'<div class="d">'+esc(MUV[p.muvelet]||p.muvelet||'?')+'  ·  '+esc(p.flavor||'?')
+    +'  ·  <span class="mono">'+esc(p.batch||'?')+'</span>  ·  '+esc(p.store||'?')+'</div>'
+    +'<div style="margin-top:5px"><span class="st '+a[1]+'">'+a[0]+'</span></div></div>');
+  T.push((i+1)+'. '+ido(idIdo(x&&x.id))+' | '+(MUV[p.muvelet]||p.muvelet||'?')+' | '
+    +(p.flavor||'?')+' | '+(p.batch||'?')+' | '+(p.store||'?')+' | '+a[0]
+    +(x&&x.tries?' | probalkozas: '+x.tries:''));
+});
+
+if(naplo.length){
+  T.push('');
+  T.push('DUPLA KOPPINTAS NAPLO ('+naplo.length+' tetel, a telefonon tarolva)');
+  H.push('<h2>Dupla koppintások ('+naplo.length+')</h2>'
+    +'<div class="card n">A telefon ennyi ismételt gombnyomást fogott el helyben, '
+    +'küldés nélkül. Ez nem hiba — ez a védelem működése.</div>');
+}
+
+document.getElementById('out').innerHTML=H.join('');
+
+var SZOVEG=T.join('\n');
+var TA=document.getElementById('ta');
+TA.value=SZOVEG;
+
+function mutasd(uzenet){
+  TA.className='be';
+  var b=document.getElementById('cp');
+  b.textContent=uzenet||'A szöveg lent van — tartsd nyomva, „Összes kijelölése", Másolás';
+  b.style.background='#1d1d1d'; b.style.color='#FAC775';
+  TA.scrollIntoView({block:'start'});
+}
+document.getElementById('mut').onclick=function(){ mutasd(); };
+document.getElementById('cp').onclick=function(){
+  var b=this;
+  function ok(){ b.textContent='✓ Kimásolva — most már beilleszthető'; b.style.background='#2a7a55'; }
+  function tartalek(){
+    try{
+      TA.className='be';
+      TA.focus(); TA.setSelectionRange(0,SZOVEG.length);
+      if(document.execCommand('copy')){ TA.className=''; ok(); return; }
+    }catch(e){}
+    mutasd('A másolás nem engedett — a szöveg lent van, jelöld ki és másold');
+  }
+  try{
+    if(navigator.clipboard&&navigator.clipboard.writeText){
+      navigator.clipboard.writeText(SZOVEG).then(ok,tartalek);
+    } else tartalek();
+  }catch(e){ tartalek(); }
+};
+</script>
+</body>
+</html>
