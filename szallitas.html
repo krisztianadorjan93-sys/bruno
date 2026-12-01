@@ -3056,6 +3056,99 @@ function hibasIndexek(){
   return ki;
 }
 
+// ── A SZERVER ELUTASITOTTA — tetelesen, "Eltavolitas" gombbal ────
+//  A backend mindent-vagy-semmit zar: ha egy tetel hibas, a szallitmany
+//  NEM megy ki. Ez a panel megmutatja, MELYIK tetel es MIERT, es a
+//  szallito egy koppintassal kiveheti a szallitmanybol. Utana ujra
+//  lezarhatja — nem kell ujrakezdenie az egesz szallitast.
+function elutasitottPanel(lista){
+  var volt=document.getElementById('elutPanel');
+  if(volt) volt.parentNode.removeChild(volt);
+  var ov=document.createElement('div');
+  ov.id='elutPanel';
+  ov.style.cssText='position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,.72);'
+    +'display:flex;align-items:flex-start;justify-content:center;overflow:auto;padding:16px';
+  var box=document.createElement('div');
+  box.style.cssText='background:#fff;border-radius:14px;max-width:560px;width:100%;'
+    +'padding:18px;font-family:inherit;box-shadow:0 10px 40px rgba(0,0,0,.4)';
+  var h='<div style="font-size:21px;font-weight:800;color:#b3261e;line-height:1.25">'
+    +'A szállítmány NEM ment ki</div>'
+    +'<div style="margin:8px 0 14px;font-size:15px;color:#333;line-height:1.45">'
+    +'<b>'+lista.length+' hibás tétel</b> van benne. Semmi nem lett rögzítve: '
+    +'nincs szállítólevél és nem ment e-mail. Vedd ki a hibás tételeket, '
+    +'utána zárd le újra.</div>';
+  box.innerHTML=h;
+  var ul=document.createElement('div');
+  box.appendChild(ul);
+
+  function frissit(){
+    document.getElementById('elutDb').textContent=ul.children.length;
+    if(ul.children.length===0){ zarPanel(); }
+  }
+  function zarPanel(){
+    if(ov.parentNode) ov.parentNode.removeChild(ov);
+    var _c=document.getElementById('closeBtn');
+    if(_c){ _c.dataset.busy=''; }
+    zaroGombFrissit();
+  }
+
+  lista.forEach(function(r){
+    var sor=document.createElement('div');
+    sor.style.cssText='border:2px solid #f3c2bd;background:#fff6f5;border-radius:10px;'
+      +'padding:10px 12px;margin-bottom:10px';
+    var felso=document.createElement('div');
+    felso.style.cssText='display:flex;align-items:center;gap:10px;justify-content:space-between';
+    var bal=document.createElement('div');
+    bal.innerHTML='<div style="font-weight:800;font-size:16px">'+(r.flavor||'(nincs íz)')+'</div>'
+      +'<div style="font-family:monospace;font-size:14px;color:#555">'+(r.batch||'(nincs szám)')+'</div>'
+      +(r.state?'<div style="font-size:13px;color:#777">Jelenleg: '+r.state+'</div>':'');
+    var gomb=document.createElement('button');
+    gomb.textContent='Eltávolítás';
+    gomb.style.cssText='flex:0 0 auto;background:#b3261e;color:#fff;border:0;border-radius:9px;'
+      +'padding:12px 14px;font-size:15px;font-weight:700;min-height:48px';
+    gomb.onclick=function(){
+      // A szallitmanybol vesszuk ki, nem a kepernyorol: gyartasi szam
+      // szerint, mert ugyanaz az iz tobb tegellyel is szerepelhet.
+      for(var i=items.length-1;i>=0;i--){
+        if(String(items[i].b||'')===String(r.batch||'')) removeItem(i);
+      }
+      sor.parentNode.removeChild(sor);
+      frissit();
+    };
+    felso.appendChild(bal); felso.appendChild(gomb);
+    sor.appendChild(felso);
+    var hiba=document.createElement('div');
+    hiba.style.cssText='margin-top:8px;font-size:14px;color:#8a1c16;line-height:1.4';
+    hiba.textContent=r.error||'';
+    sor.appendChild(hiba);
+    ul.appendChild(sor);
+  });
+
+  var labl=document.createElement('div');
+  labl.style.cssText='display:flex;gap:10px;margin-top:6px';
+  var mind=document.createElement('button');
+  mind.innerHTML='Mind eltávolítása (<span id="elutDb">'+lista.length+'</span>)';
+  mind.style.cssText='flex:1;background:#b3261e;color:#fff;border:0;border-radius:10px;'
+    +'padding:14px;font-size:16px;font-weight:800;min-height:52px';
+  mind.onclick=function(){
+    lista.forEach(function(r){
+      for(var i=items.length-1;i>=0;i--){
+        if(String(items[i].b||'')===String(r.batch||'')) removeItem(i);
+      }
+    });
+    zarPanel();
+  };
+  var vissza=document.createElement('button');
+  vissza.textContent='Mégsem';
+  vissza.style.cssText='flex:0 0 120px;background:#eee;color:#222;border:0;border-radius:10px;'
+    +'padding:14px;font-size:16px;font-weight:700;min-height:52px';
+  vissza.onclick=zarPanel;
+  labl.appendChild(mind); labl.appendChild(vissza);
+  box.appendChild(labl);
+  ov.appendChild(box);
+  document.body.appendChild(ov);
+}
+
 function zaroGombFrissit(){
   var b=document.getElementById('closeBtn'); if(!b) return;
   if(b.dataset.busy==='1') return;            // feldolgozas kozben ne nyuljunk hozza
@@ -3152,13 +3245,16 @@ function closeDelivery(){
   var payload={store:store,slNum:sn,items:items.map(function(it){return{flavor:it.f,batch:it.b,weight:it.w};})};
   function onOk(result){
     if(result&&result.ok===false){
-      var msg='';
-      if(result.rejected){
-        result.rejected.forEach(function(r){msg+=r.flavor+' ('+r.batch+'): '+r.error+'\n';});
+      // MINDENT VAGY SEMMIT: a szerver EGY hibas tetel miatt sem irt
+      // semmit — nincs naplosor, nincs szallitolevel, nincs e-mail.
+      // A szallito ezert nem egy alertet kap, hanem a hibas tetelek
+      // listajat, mindegyik mellett egy "Eltavolitas" gombbal.
+      fxError();
+      if(result.rejected && result.rejected.length){
+        elutasitottPanel(result.rejected);
       } else {
-        msg=result.error||'Ismeretlen hiba';
+        alert(result.error||'Ismeretlen hiba');
       }
-      fxError();alert(msg);
       var _c=document.getElementById('closeBtn');
       _c.dataset.busy=''; clearTimeout(_c._t6);
       zaroGombFrissit();
